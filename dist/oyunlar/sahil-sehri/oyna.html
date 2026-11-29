@@ -17,6 +17,7 @@
 .drive-readout strong{display:block;font-size:20px}.drive-readout[hidden]{display:none}
 </style>
 <link rel="stylesheet" href="sehir-ekran.css?v=3">
+<link rel="stylesheet" href="sehir-la.css">
 <meta name="theme-color" content="#151b21">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Sahil Şehri">
@@ -24,7 +25,7 @@
 <link rel="manifest" href="sehir.webmanifest">
 <link rel="apple-touch-icon" sizes="192x192" href="sahil-192.png">
 </head><body>
-<div class="hud"><h1 class="game-logo">SAHİL <span>ŞEHRİ</span></h1><p class="mission" id="mission" role="status"></p><p id="missionGuide"><span id="missionArrow" aria-hidden="true">↑</span><span id="missionDistance"></span></p><p id="missionProgress">0 / 3 araç garajda</p><label class="character-picker"><select id="characterSelect" aria-label="Karakter seç"></select></label><a class="portal-back" href="./">← Oyun sayfası</a></div>
+<div class="hud"><h1 class="game-logo">SAHİL <span>ŞEHRİ</span></h1><p class="mission" id="mission" role="status"></p><p id="missionGuide"><span id="missionArrow" aria-hidden="true">↑</span><span id="missionDistance"></span></p><p id="missionProgress">0 / 3 araç garajda</p><label class="character-picker"><select id="characterSelect" aria-label="Karakter seç"></select></label><a id="losAngelesLink" href="?mod=los-angeles">Los Angeles’a uç</a><a class="portal-back" href="./">← Oyun sayfası</a></div>
 <div class="bottom">WASD / ok tuşları: yürü, sür veya yüz · Shift: koş · Fare: kamera<br>F: arabayı al / araca bin veya in · C: motor kamerası<br>1–3: karakter değiştir · P: telefon · R: yeniden başlat</div><div class="shore-nav" aria-label="Kumsal yönü"><span id="shoreArrow" aria-hidden="true">↑</span><span id="shoreDistance">Kumsal</span><select id="destination" class="destination" aria-label="Rota seç"><option value="shore">Kumsal</option><option value="jetSki">Jet ski</option><option value="airport">Havalimanı</option><option value="garage">Servis garajı</option><option value="airplane">Uçak</option><option value="helicopter">Helikopter</option><option value="desert">Çöl kasabası</option></select><span id="swimStatus" class="swim-status" role="status" hidden>Yüzüyorsun</span></div>
 <div id="gameTools" class="game-tools" aria-label="Oyun araçları"><button id="fullscreenToggle" type="button" aria-pressed="false">Tam ekran</button></div>
 <div id="flightPanel" class="flight-panel" hidden><strong id="flightAltitude">0 m irtifa</strong><span id="flightHint">W / ↑ ile kalk</span><button id="flightLand" type="button" hidden>Otomatik iniş (L)</button></div>
@@ -43,9 +44,9 @@
 <script src="sehir-kopekbaligi.js?v=2"></script>
 <script src="sehir-jet-ski.js"></script>
 <script src="sehir-oturanlar.js"></script>
-<script src="sehir-hava-araclari.js"></script>
+<script src="sehir-hava-araclari.js?v=2"></script>
 <script src="sehir-uzak-dunya.js"></script>
-<script src="sehir-ucus.js?v=2"></script>
+<script src="sehir-ucus.js?v=3"></script>
 <script src="sehir-telefon.js?v=2"></script>
 <script src="sehir-tam-ekran.js"></script>
 <script>
@@ -930,9 +931,37 @@ document.addEventListener('webkitfullscreenchange', resetControlsAndResize);
 requestAnimationFrame(loop);
 }
 
-try {
-  startGame();
-} catch (error) {
-  showGameError(error);
+async function startLosAngeles() {
+  document.body.classList.add('la-mode');
+  const view = document.createElement('main');
+  view.id = 'laView';
+  view.innerHTML = '<div class="la-loading" role="status"><h1>Los Angeles</h1><p>Harita hazırlanıyor…</p><a href="?">← Sahil Şehri</a></div>';
+  document.body.append(view);
+  const files = ['sehir-la-harita.js', 'sehir-la-arazi.js', 'sehir-la-binalar.js', 'sehir-la-yapilar.js', 'sehir-los-angeles.js'];
+  const load = source => new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = source;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`${source} açılamadı.`));
+      document.head.append(script);
+  });
+  const photo = load('sehir-la-fotograf.js').then(() => window.SehirLAFotograf, () => null);
+  try {
+    await Promise.all(files.map(load));
+    window.SehirLosAngeles.start(THREE, view, photo);
+  } catch (error) {
+    console.error(error);
+    view.querySelector('.la-loading p').textContent = 'Los Angeles yüklenemedi. Sayfayı yenileyip yeniden dene.';
+  }
+}
+
+if (new URLSearchParams(location.search).get('mod') === 'los-angeles') {
+  startLosAngeles();
+} else {
+  try {
+    startGame();
+  } catch (error) {
+    showGameError(error);
+  }
 }
 </script></body></html>

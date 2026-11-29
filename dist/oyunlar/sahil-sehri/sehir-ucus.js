@@ -33,15 +33,16 @@ window.SehirUcus = (() => {
       if (!vehicle.airborne || vehicle.approach) return false;
       const { start } = vehicle;
       const runway = sites.runway;
-      const glideY = 54;
+      const glideY = runway.approachHeight ?? 54;
+      const stoppingZ = runway.stoppingZ ?? runway.zMin + 40;
       const step = (x, y, z, pace, options = {}) => ({ x, y, z, pace, ...options });
       const descend = vehicle.type === 'airplane'
         ? [
             step(runway.x, glideY, runway.zMax + 72, 52, { minimum: 2.2, returnLeg: true }),
-            step(runway.x, 31, runway.zMax - 3, 43),
-            step(runway.x, runway.y, runway.zMin + 73, 37),
-            step(runway.x, runway.y, runway.zMin + 40, 17, { ground: true, endPace: 0 }),
-            step(runway.x, runway.y, runway.zMin + 40, 0, { duration: 1.55, yaw: Math.PI, ground: true }),
+            step(runway.x, runway.entryHeight ?? 31, runway.zMax - 3, 43),
+            step(runway.x, runway.y, runway.touchdownZ ?? runway.zMin + 73, 37),
+            step(runway.x, runway.y, stoppingZ, 17, { ground: true, endPace: 0 }),
+            step(runway.x, runway.y, stoppingZ, 0, { duration: 1.55, yaw: Math.PI, ground: true }),
             step(start.x, start.y, start.z, 24, { yaw: Math.PI, ground: true, endPace: 0 }),
             step(start.x, start.y, start.z, 0, { duration: 1.3, yaw: start.yaw, ground: true }),
           ]

@@ -94,27 +94,32 @@
     }
 
     return {
-      mesh, panel, rod, cylinder, build,
+      mesh, panel, rod, cylinder, build, part: add,
       box: (material, position, size) => add(material, box, position, size),
       ball: (material, position, size) => add(material, sphere, position, size),
     };
   }
 
-  function fuselage(T, b, materials, stations, livery) {
-    const sides = 28;
+  function fuselage(T, b, materials, stations, livery, openings = []) {
+    const angles = Array.from({ length: 28 }, (_, i) => i * Math.PI / 14);
+    for (const { angle } of openings) angles.push(...angle);
+    const ring = [...new Set(angles)].sort((a, b) => a - b);
+    const sides = ring.length;
     const vertices = [], indices = [], colors = [];
     const shades = livery.map(color => new T.Color(color));
     const sample = new T.Color();
-    const strips = [];
+    const sectionZ = [];
     for (let i = 0; i < stations.length - 1; i++) {
       const start = stations[i], end = stations[i + 1];
       const count = Math.max(1, Math.ceil((end[0] - start[0]) / .28));
-      for (let part = 0; part < count; part++) strips.push(start.map((value, k) => T.MathUtils.lerp(value, end[k], part / count)));
+      for (let part = 0; part < count; part++) sectionZ.push(T.MathUtils.lerp(start[0], end[0], part / count));
     }
-    strips.push(stations.at(-1));
-    for (const [z, width, center, height] of strips) {
-      for (let face = 0; face < sides; face++) {
-        const theta = face / sides * Math.PI * 2;
+    sectionZ.push(stations.at(-1)[0]);
+    for (const { length } of openings) sectionZ.push(...length);
+    const strips = [...new Set(sectionZ)].sort((a, b) => a - b);
+    for (const z of strips) {
+      const [width, center, height] = at(z);
+      for (const theta of ring) {
         const plane = Math.sin(theta);
         vertices.push(width * Math.cos(theta), center + height * plane, z);
         const band = plane + .065 * Math.sin(z * 1.24) + Math.max(0, Math.min(.38, (z - 1.17) * .105));
@@ -125,7 +130,11 @@
       }
     }
     for (let i = 0; i < strips.length - 1; i++) {
+      const z = (strips[i] + strips[i + 1]) * .5;
       for (let side = 0; side < sides; side++) {
+        const angle = (ring[side] + (ring[side + 1] ?? Math.PI * 2)) * .5;
+        if (openings.some(opening => z > opening.length[0] && z < opening.length[1] &&
+          angle > opening.angle[0] && angle < opening.angle[1])) continue;
         const a = i * sides + side;
         const b = i * sides + (side + 1) % sides;
         indices.push(a, b, a + sides, b, b + sides, a + sides);
@@ -148,7 +157,7 @@
       return a.slice(1).map((value, k) => T.MathUtils.lerp(value, next[k + 1], fraction));
     }
     return {
-      at,
+      at, ring, strips,
       surface(z, theta, lift = .022) {
         const [width, center, height] = at(z);
         return [(width + lift) * Math.cos(theta), center + (height + lift) * Math.sin(theta), z];
@@ -156,7 +165,28 @@
     };
   }
 
-  function wrappedWindow(b, model, material, zRange, fromAngle, toAngle, rounding = .070) {
+  function windshield(b, model, glass, seal, opening) {
+    const rows = model.strips.filter(z => z >= opening.length[0] && z <= opening.length[1]);
+    const columns = model.ring.filter(angle => angle >= opening.angle[0] && angle <= opening.angle[1]);
+    const vertices = [], indices = [];
+    const width = columns.length;
+    rows.forEach((z, row) => columns.forEach((angle, col) => {
+      vertices.push(...model.surface(z, angle, .009));
+      if (row < rows.length - 1 && col < width - 1) {
+        const a = row * width + col;
+        indices.push(a, a + 1, a + width, a + 1, a + width + 1, a + width);
+      }
+    }));
+    b.mesh(glass, vertices, indices);
+
+    function sealEdge(points) {
+      for (let i = 1; i < points.length; i++) b.rod(seal, points[i - 1], points[i], .021);
+    }
+    for (const z of opening.length) sealEdge(columns.map(angle => model.surface(z, angle, .013)));
+    for (const angle of opening.angle) sealEdge(rows.map(z => model.surface(z, angle, .013)));
+  }
+
+  function wrappedWindow(b, model, material, zRange, fromAngle, toAngle, rounding = .070, lift = .0265) {
     const columns = 6, rows = 4;
     const vertices = [], indices = [];
     for (let row = 0; row <= rows; row++) {
@@ -166,7 +196,7 @@
         const across = column / columns;
         const angle = fromAngle + (toAngle - fromAngle) * across;
         const chamfer = (Math.pow(2 * across - 1, 4) * (1 - 2 * along)) * rounding;
-        vertices.push(...model.surface(baseZ + chamfer, angle, .0265));
+        vertices.push(...model.surface(baseZ + chamfer, angle, lift));
         if (row === rows || column === columns) continue;
         const a = row * (columns + 1) + column;
         const next = a + columns + 1;
@@ -212,8 +242,11 @@
     }
   }
 
-  function tire(b, materials, x, z, radius, width) {
-    b.cylinder(materials.rubber, [x, radius, z], radius, width, [1, 0, 0]);
+  function tire(T, b, materials, x, z, radius, width) {
+    const tread = [[.59, -.51], [.79, -.5], [.94, -.38], [1, -.16], [1, .15], [.94, .38], [.79, .5], [.59, .51]];
+    const geometry = new T.LatheGeometry(tread.map(([r, at]) => new T.Vector2(radius * r, width * at)), 28);
+    geometry.rotateZ(-Math.PI / 2);
+    b.part(materials.rubber, geometry, [x, radius, z]);
     for (const side of [-1, 1]) {
       b.cylinder(materials.silver, [x + side * (width / 2 + .018), radius, z], radius * .62, .034, [1, 0, 0]);
       b.cylinder(materials.black, [x + side * (width / 2 + .040), radius, z], radius * .28, .026, [1, 0, 0]);
@@ -308,47 +341,106 @@
     const group = new T.Group();
     group.name = 'Kıyı yolcu uçağı';
     const m = palette(T), b = builder(T);
+    const windshieldGlass = new T.MeshPhysicalMaterial({
+      name: 'Kokpit ön camı', color: 0x4b7388, roughness: .15, metalness: .10,
+      clearcoat: .78, clearcoatRoughness: .12, opacity: .49, transparent: true,
+      depthWrite: false, side: T.FrontSide,
+    });
+    const openings = [
+      { length: [-3.65, -2.55], angle: [.435, 1.502] },
+      { length: [-3.65, -2.55], angle: [Math.PI - 1.502, Math.PI - .435] },
+    ];
+    const trim = new T.MeshStandardMaterial({ color: 0x6a807d, roughness: .48, metalness: .41 });
+    const seat = new T.MeshStandardMaterial({ color: 0x988471, roughness: .91 });
+    const controls = [];
     const model = fuselage(T, b, m, [
       [-5.06, .294, 2.075, .299], [-4.83, .430, 2.095, .443], [-4.40, .541, 2.111, .512],
       [-3.88, .661, 2.16, .592], [-3.28, .822, 2.167, .757], [-2.52, .932, 2.126, .895],
       [-1.70, .977, 2.096, .960], [-.92, .996, 2.088, .958], [.15, .990, 2.079, .931],
       [1.40, .948, 2.081, .883], [2.40, .789, 2.102, .717], [3.30, .543, 2.167, .519],
       [4.14, .361, 2.248, .360], [4.88, .217, 2.336, .229], [5.29, .083, 2.383, .106],
-    ], [0xeaece4, 0x315c68, 0xcf5d2d]);
+    ], [0xeaece4, 0x315c68, 0xcf5d2d], openings);
+    for (const opening of openings) windshield(b, model, windshieldGlass, m.black, opening);
+
+    // A molded dashboard and two seats are visible through the separate panes.
+    b.ball(m.black, [0, 2.326, -3.23], [.61, .128, .24]);
+    b.box(m.black, [0, 2.19, -3.12], [1.025, .25, .16]);
+    b.box(m.teal, [0, 2.195, -2.995], [.25, .137, .067]);
+    for (const side of [-1, 1]) {
+      for (const offset of [-.16, 0, .16]) {
+        const x = side * .268 + offset;
+        b.cylinder(m.silver, [x, 2.234, -3.03], .045, .022, [0, 0, 1]);
+        b.cylinder(m.black, [x, 2.234, -3.012], .036, .020, [0, 0, 1]);
+      }
+      b.rod(m.black, [side * .395, 2.12, -2.98], [side * .395, 2.14, -2.76], .027);
+      b.box(m.black, [side * .395, 2.14, -2.76], [.23, .046, .052]);
+      b.ball(seat, [side * .369, 1.82, -2.305], [.22, .105, .255]);
+      b.ball(seat, [side * .369, 2.081, -2.119], [.207, .316, .102]);
+      b.ball(seat, [side * .369, 2.367, -2.096], [.119, .1, .072]);
+    }
+    b.box(m.black, [0, 1.527, -2.865], [1.36, .092, 1.61]);
+
     for (const side of [-1, 1]) {
       const angle = radians => side > 0 ? radians : Math.PI - radians;
-      wrappedWindow(b, model, m.glazing, [-3.68, -2.57], angle(.348), angle(1.315), .09);
-      wrappedWindow(b, model, m.glassTint, [-2.38, -1.70], angle(.314), angle(.81), .063);
-      for (const z of [-1.47, -.66, .16, .95]) wrappedWindow(b, model, m.glazing, [z, z + .586], angle(.255), angle(.72), .086);
-      const seam = [[-.08, .13], [.96, .13], [.96, -.78], [-.08, -.78], [-.08, .13]].map(([z, theta]) => model.surface(z, angle(theta), .033));
+      wrappedWindow(b, model, m.black, [-2.433, -1.648], angle(.285), angle(.847), .068);
+      wrappedWindow(b, model, m.glassTint, [-2.38, -1.70], angle(.314), angle(.81), .063, .043);
+      for (const z of [-1.47, -.66, .16, .95]) {
+        wrappedWindow(b, model, m.black, [z - .045, z + .623], angle(.216), angle(.75), .091);
+        wrappedWindow(b, model, m.glazing, [z, z + .586], angle(.255), angle(.72), .086, .043);
+      }
+      const seam = [[-1.495, .82], [-.79, .82], [-.745, -.80], [-1.51, -.80], [-1.495, .82]].map(([z, theta]) => model.surface(z, angle(theta), .031));
       for (let i = 0; i < seam.length - 1; i++) b.rod(m.black, seam[i], seam[i + 1], .013);
-      b.rod(m.silver, model.surface(.75, angle(-.10), .043), model.surface(.90, angle(-.10), .043), .024);
+      b.rod(m.silver, model.surface(-.946, angle(-.10), .043), model.surface(-.836, angle(-.10), .043), .023);
+      b.rod(m.black, [side * .745, 1.03, -1.079], [side * .962, .82, -1.079], .035);
+      b.rod(m.black, [side * .969, .82, -1.234], [side * .969, .82, -.94], .04);
 
-      wing(b, m.ivory, [[.70, 2.910, -2.03, .73, .226], [1.72, 2.922, -1.99, .663, .207],
-        [3.82, 3.008, -1.84, .454, .174], [6.30, 3.124, -1.41, .20, .113]], side);
+      wing(b, m.ivory, [[.70, 2.910, -2.03, .433, .226], [1.72, 2.922, -1.99, .395, .207],
+        [3.82, 3.008, -1.84, .201, .174], [6.30, 3.124, -1.41, .041, .113]], side);
+      wing(b, m.ivory, [[.75, 2.91, .438, .729, .060], [1.72, 2.922, .407, .663, .063],
+        [3.36, 2.986, .256, .50, .058]], side);
       wing(b, m.orange, [[6.29, 3.125, -1.41, .198, .112], [6.64, 3.144, -1.34, .103, .09], [6.77, 3.154, -1.27, -.002, .055]], side);
+      const aileron = new T.Group();
+      aileron.name = side < 0 ? 'Sol kanatçık' : 'Sağ kanatçık';
+      aileron.position.set(0, 3.005, .208);
+      const control = builder(T);
+      wing(control, m.ivory, [[3.39, -.012, .026, .288, .054], [3.82, .003, .007, .246, .05],
+        [6.285, .119, -.153, -.010, .032]], side);
+      control.build(aileron);
+      controls.push({ aileron, side });
+      group.add(aileron);
       b.rod(m.silver, [side * .744, 1.412, -.54], [side * 3.55, 2.923, -.70], .065);
       b.rod(m.silver, [side * .79, 1.426, .041], [side * 3.55, 2.929, -.665], .038);
-      b.rod(m.black, [side * 1.41, 3.018, .36], [side * 5.87, 3.183, -.12], .017);
+      for (const [x, y, z] of [[1.26, 2.877, .427], [2.93, 2.918, .275], [4.86, 3.013, .123]]) {
+        b.ball(trim, [side * x, y, z], [.071, .046, .14]);
+      }
+      b.ball(m.glazing, [side * 3.382, 3.03, -1.876], [.268, .078, .084]);
+      b.ball(m.beaconWhite, [side * 3.382, 3.030, -1.922], [.192, .044, .04]);
       b.ball(side < 0 ? m.beaconRed : m.beaconGreen, [side * 6.73, 3.198, -1.049], [.103, .063, .079]);
       wing(b, m.teal, [[.16, 2.349, 3.68, 5.21, .094], [1.24, 2.386, 3.92, 5.28, .070], [2.13, 2.407, 4.16, 5.31, .043]], side);
       b.rod(m.silver, [side * .582, 1.25, .382], [side * 1.446, .359, .452], .107);
       b.rod(m.silver, [side * .541, 1.195, .89], [side * 1.42, .398, .459], .073);
-      tire(b, m, side * 1.446, .452, .413, .237);
+      b.rod(m.black, [side * .681, 1.101, .51], [side * 1.345, .482, .553], .024);
+      tire(T, b, m, side * 1.446, .452, .413, .237);
+
+      for (let vent = 0; vent < 5; vent++) {
+        const z = -4.283 + vent * .092;
+        b.rod(m.black, model.surface(z, angle(-.02), .016), model.surface(z - .065, angle(-.25), .018), .021);
+      }
+      b.rod(m.silver, [side * .478, 1.706, -4.42], [side * .568, 1.588, -4.081], .061);
+      b.ball(m.black, [side * .57, 1.584, -4.058], [.043, .043, .039]);
     }
 
-    const divider = [-3.58, -3.31, -3.03, -2.70].map(z => model.surface(z, Math.PI / 2, .037));
-    for (let i = 0; i < divider.length - 1; i++) b.rod(m.ivory, divider[i], divider[i + 1], .033);
     fin(b, [[2.355, 3.26], [2.712, 3.54], [4.259, 4.36], [4.342, 4.82], [4.09, 5.01], [2.416, 5.28]], m.teal, .067);
     fin(b, [[3.757, 4.17], [4.259, 4.36], [4.342, 4.82], [4.09, 5.01], [3.724, 5.067]], m.orange, .072);
     b.rod(m.silver, [0, 1.65, -3.315], [0, .285, -3.777], .086);
     b.rod(m.silver, [-.095, .88, -3.605], [-.146, .31, -3.77], .061);
     b.rod(m.silver, [.095, .88, -3.605], [.146, .31, -3.77], .061);
-    tire(b, m, 0, -3.777, .297, .201);
+    tire(T, b, m, 0, -3.777, .297, .201);
     b.ball(m.beaconWhite, [0, 4.366, 4.67], [.079, .074, .084]);
-    b.ball(m.beaconWhite, [0, 1.83, -4.973], [.156, .068, .06]);
-    b.rod(m.black, [-.476, 1.647, -4.68], [-.541, 1.609, -3.97], .047);
+    b.ball(m.black, [0, 1.888, -5.04], [.212, .064, .051]);
+    b.ball(m.beaconWhite, [0, 1.833, -4.973], [.105, .044, .038]);
     b.rod(m.silver, [0, 3.067, -1.46], [0, 3.325, -1.342], .023);
+    b.rod(m.black, [0, 3.06, -.28], [0, 3.253, .044], .019);
     b.build(group);
 
     const prop = rotor(T, group, 'Uçağın burun pervanesi', [0, 2.085, -5.202], 'z', 1.31, 3, 0xe3a44b, 94);
@@ -357,6 +449,8 @@
       group, boarding: new T.Vector3(-1.41, 0, .42), radius: 3.5,
       update(time, power = 0, active = false) {
         prop(time, power, active);
+        const bank = active ? T.MathUtils.clamp(group.rotation.z * .71, -.26, .26) : 0;
+        for (const { aileron, side } of controls) aileron.rotation.x = bank * side;
         m.beaconRed.emissiveIntensity = active ? .89 : .08;
         m.beaconGreen.emissiveIntensity = active ? .90 : .08;
         m.beaconWhite.emissiveIntensity = active ? .25 + Math.pow(Math.max(0, Math.cos(time * 3.5)), 18) * 1.3 : .06;
